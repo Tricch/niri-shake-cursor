@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Enlarge the niri cursor while the mouse is shaken, like macOS.
+
+Reads raw pointer motion from /dev/input (needs group `input`) and, while shaking, runs
+niri-bigcursor (a transparent overlay that gives the pointer a big cursor; no config reload).
+Run `--selftest` to check detection.
+"""
+import os, re, selectors, signal, struct, subprocess, sys, time
+
+THEME, SMALL, BIG = "Catppuccin-Mocha-Lavender-Cursors", 64, 256  # px at first shake / at full frenzy
+RAMP = 8  # extra direction flips (beyond REVERSALS) that reach BIG
+REVERSALS, WINDOW, MIN_TRAVEL, HOLD = 4, 0.6, 200, 0.4  # direction flips / seconds / device counts / seconds
+
+class Shake:
+    def __init__(self):
+        self.dir, self.run, self.hits = [0, 0], [0, 0], []
+
+    def feed(self, t, axis, d):
+        if not d:
+            return
+        s = 1 if d > 0 else -1
+        if s == self.dir[axis]:
+            self.run[axis] += abs(d)
+            return
+        if self.dir[axis] and self.run[axis] >= MIN_TRAVEL:  # a long enough stroke just ended
+            self.hits.append(t)
+        self.dir[axis], self.run[axis] = s, abs(d)
+
+    def shaking(self, t):
+        self.hits = [h for h in self.hits if t - h <= WINDOW]
+        return len(self.hits) >= REVERSALS
+
+def selftest():
+    s = Shake()
+    for i in range(10):  # slow back-and-forth: not a shake
+        s.feed(i * 1.0, 0, 300 * (-1) ** i)
+    assert not s.shaking(10)
+    s = Shake()
+    for i in range(8):  # fast strokes of 300 counts every 80 ms
+        s.feed(i * 0.08, 0, 300 * (-1) ** i)
+    assert s.shaking(0.64)
+    s = Shake()
+    for i in range(8):  # fast but tiny jitter
+        s.feed(i * 0.08, 0, 5 * (-1) ** i)
+    assert not s.shaking(0.64)
+    print("ok")
+
+def mouse_devices():
+    txt = open("/proc/bus/input/devices").read()
+    for block in txt.split("\n\n"):
+        h = re.search(r"Handlers=(.*)", block)
+        if h and "mouse" in h.group(1) and (m := re.search(r"event(\d+)", h.group(1))):
+            yield f"/dev/input/event{m.group(1)}"
+
+overlay, sent = None, 0
+
+def set_big(px):
+    """px = target cursor size, or 0 to shrink back and stop the overlay."""
+    global overlay, sent
+    if px and overlay is None:
+        overlay = subprocess.Popen(["niri-bigcursor", THEME, "64", "shake-big"], stdin=subprocess.PIPE, text=True)
+        sent = 0
+    if px and px != sent:
+        try:
+            overlay.stdin.write(f"{px}\n"); overlay.stdin.flush(); sent = px
+        except BrokenPipeError:
+            pass
+    elif not px and overlay:
+        overlay.terminate(); overlay.wait(); overlay = None
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sel, last_abs = selectors.DefaultSelector(), {}
+    for path in mouse_devices():
+        sel.register(os.open(path, os.O_RDONLY | os.O_NONBLOCK), selectors.EVENT_READ)
+    if not sel.get_map():
+        sys.exit("no readable pointer devices: add yourself to group `input` and log in again")
+    shake, big, last_shake, peak = Shake(), False, 0.0, 0
+    try:
+        while True:
+            for key, _ in sel.select(timeout=0.1 if big else None):
+                fd = key.fd
+                for _, _, typ, code, val in struct.iter_unpack("llHHi", os.read(fd, 24 * 64)):
+                    now = time.monotonic()
+                    if typ == 2 and code in (0, 1):  # REL_X / REL_Y (mouse)
+                        shake.feed(now, code, val)
+                    elif typ == 3 and code in (0, 1):  # ABS_X / ABS_Y (touchpad)
+                        if (fd, code) in last_abs:
+                            shake.feed(now, code, val - last_abs[fd, code])
+                        last_abs[fd, code] = val
+                    elif typ == 1 and code == 330 and val == 0:  # finger lifted
+                        last_abs.pop((fd, 0), None); last_abs.pop((fd, 1), None)
+            now = time.monotonic()
+            if shake.shaking(now):
+                last_shake = now
+                live = SMALL + (BIG - SMALL) * min(1, (len(shake.hits) - REVERSALS) / RAMP)
+                peak = max(live, peak) if big else live  # only grows during a shake; shrinks once when it ends
+                big = True
+                set_big(round(peak))
+            elif big and now - last_shake > HOLD:
+                set_big(0); big = False; peak = 0
+    finally:
+        set_big(0)
+
+if __name__ == "__main__":
+    selftest() if "--selftest" in sys.argv else main()

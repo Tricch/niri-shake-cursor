@@ -1,0 +1,1 @@
+spawn-at-startup "sg" "input" "-c" "niri-shake-cursor"
