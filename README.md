@@ -34,13 +34,14 @@ Below ~96 px the overlay shows your normal cursor theme art; above that it switc
 ```sh
 git clone https://github.com/Tricch/niri-shake-cursor
 cd niri-shake-cursor
-make test      # runs the shake-detection self-test
-make install   # to ~/.local/bin (override with PREFIX=/usr/local), plus the big-cursor theme
+./install.sh
 ```
 
-Make sure `~/.local/bin` is on your `PATH`.
+The script checks for build tools (and prints the install command for your distro if any are missing), builds, installs to `~/.local/bin`, then offers to set up input access and add the niri autostart line. It asks before every step that needs `sudo` or edits your config. Log out and back in afterwards. Done.
 
-### Input device access
+Prefer to do it by hand? Run `make test && make install` (override the location with `PREFIX=/usr/local`), then follow the next two sections.
+
+### Input device access (manual setup)
 
 Reading raw input needs the `input` group:
 
@@ -59,7 +60,7 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 Being in `input` lets a program read every keyboard and mouse event. Only add yourself if you're comfortable with that.
 
-### Start at login
+### Start at login (manual setup)
 
 Add this to `~/.config/niri/config.kdl` (also in `examples/niri-startup.kdl`):
 
@@ -94,7 +95,7 @@ To try it without the Python wrapper, feed sizes by hand:
 
 ## Troubleshooting
 
-- **`no readable pointer devices`**: you aren't in `input` in this session. See [Input device access](#input-device-access).
+- **`no readable pointer devices`**: you aren't in `input` in this session. See [Input device access](#input-device-access-manual-setup).
 - **Nothing happens when shaking**: run `niri-shake-cursor --selftest`, then check `pgrep -af niri-shake-cursor`. Only run one copy; two copies each start their own overlay and fight over the cursor.
 - **Cursor looks small or wrong**: confirm `THEME` exists in `~/.local/share/icons` or `/usr/share/icons`, and that `assets/shake-big` was installed to `~/.local/share/icons/shake-big`.
 - **Build error about `nop` / incompatible pointer types**: the Makefile pins `-std=gnu17` because newer GCC defaults to C23, which reads `void nop()` as taking no arguments. Don't override `CFLAGS` without it.
