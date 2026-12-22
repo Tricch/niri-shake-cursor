@@ -144,6 +144,7 @@ Edit the constants at the top of `bin/niri-shake-cursor` (re-run `make install` 
 | `MIN_TRAVEL` | `200` | Minimum stroke length (device counts) for a flip to count. Raise it if hand jitter triggers it |
 | `HOLD` | `0.4` | Seconds after the last shake before shrinking back |
 | `RAMP` | `8` | Extra flips beyond `REVERSALS` that reach `BIG` |
+| `MOUSE_RAMP` | `3` | Same as `RAMP`, used while the motion comes from a mouse |
 
 Using a different theme for large sizes: put a single 256 px cursor in `assets/shake-big/cursors/` (`default` and `left_ptr`), and see the third argument passed to `niri-bigcursor` in the script.
 
