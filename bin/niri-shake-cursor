@@ -8,7 +8,7 @@ Run `--selftest` to check detection.
 import os, re, selectors, signal, struct, subprocess, sys, time
 
 THEME, SMALL, BIG = "Catppuccin-Mocha-Lavender-Cursors", 64, 256  # px at first shake / at full frenzy
-RAMP = 8  # extra direction flips (beyond REVERSALS) that reach BIG
+RAMP, MOUSE_RAMP = 8, 3  # extra direction flips (beyond REVERSALS) that reach BIG; a mouse flips slower than a finger
 REVERSALS, WINDOW, MIN_TRAVEL, HOLD = 4, 0.6, 200, 0.4  # direction flips / seconds / device counts / seconds
 
 class Shake:
@@ -76,6 +76,7 @@ def main():
     if not sel.get_map():
         sys.exit("no readable pointer devices: add yourself to group `input` and log in again")
     shake, big, last_shake, peak = Shake(), False, 0.0, 0
+    ramp = RAMP
     try:
         while True:
             for key, _ in sel.select(timeout=0.1 if big else None):
@@ -83,8 +84,10 @@ def main():
                 for _, _, typ, code, val in struct.iter_unpack("llHHi", os.read(fd, 24 * 64)):
                     now = time.monotonic()
                     if typ == 2 and code in (0, 1):  # REL_X / REL_Y (mouse)
+                        ramp = MOUSE_RAMP
                         shake.feed(now, code, val)
                     elif typ == 3 and code in (0, 1):  # ABS_X / ABS_Y (touchpad)
+                        ramp = RAMP
                         if (fd, code) in last_abs:
                             shake.feed(now, code, val - last_abs[fd, code])
                         last_abs[fd, code] = val
@@ -93,7 +96,7 @@ def main():
             now = time.monotonic()
             if shake.shaking(now):
                 last_shake = now
-                live = SMALL + (BIG - SMALL) * min(1, (len(shake.hits) - REVERSALS) / RAMP)
+                live = SMALL + (BIG - SMALL) * min(1, (len(shake.hits) - REVERSALS) / ramp)
                 peak = max(live, peak) if big else live  # only grows during a shake; shrinks once when it ends
                 big = True
                 set_big(round(peak))
