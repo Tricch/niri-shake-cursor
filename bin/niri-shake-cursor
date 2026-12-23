@@ -5,11 +5,11 @@ Reads raw pointer motion from /dev/input (needs group `input`) and, while shakin
 niri-bigcursor (a transparent overlay that gives the pointer a big cursor; no config reload).
 Run `--selftest` to check detection.
 """
-import os, re, selectors, signal, struct, subprocess, sys, time
+import math, os, re, selectors, signal, struct, subprocess, sys, time
 
 THEME, SMALL, BIG = "Catppuccin-Mocha-Lavender-Cursors", 64, 256  # px at first shake / at full frenzy
 RAMP, MOUSE_RAMP = 8, 3  # extra direction flips (beyond REVERSALS) that reach BIG; a mouse flips slower than a finger
-REVERSALS, WINDOW, MIN_TRAVEL, HOLD = 4, 0.6, 200, 0.4  # direction flips / seconds / device counts / seconds
+REVERSALS, WINDOW, MIN_TRAVEL, HOLD = 4, 1.0, 200, 0.4  # direction flips / seconds / device counts / seconds
 
 class Shake:
     def __init__(self):
@@ -23,14 +23,24 @@ class Shake:
             self.run[axis] += abs(d)
             return
         if self.dir[axis] and self.run[axis] >= MIN_TRAVEL:  # a long enough stroke just ended
-            self.hits.append(t)
+            self.hits.append((t, axis))
         self.dir[axis], self.run[axis] = s, abs(d)
 
+    def flips(self, t):
+        """Recent reversals on the busier axis, so a circle or diagonal needs 2 full cycles like a straight shake."""
+        self.hits = [h for h in self.hits if t - h[0] <= WINDOW]
+        return max(sum(a == axis for _, a in self.hits) for axis in (0, 1))
+
     def shaking(self, t):
-        self.hits = [h for h in self.hits if t - h <= WINDOW]
-        return len(self.hits) >= REVERSALS
+        return self.flips(t) >= REVERSALS
+
+def is_reset(typ, code, val):
+    """Right click: BTN_RIGHT, or two fingers on a touchpad (BTN_TOOL_DOUBLETAP, its two-finger tap)."""
+    return typ == 1 and val == 1 and code in (273, 333)
 
 def selftest():
+    assert is_reset(1, 273, 1) and is_reset(1, 333, 1)
+    assert not is_reset(1, 272, 1) and not is_reset(1, 273, 0)  # left click; release
     s = Shake()
     for i in range(10):  # slow back-and-forth: not a shake
         s.feed(i * 1.0, 0, 300 * (-1) ** i)
@@ -43,6 +53,18 @@ def selftest():
     for i in range(8):  # fast but tiny jitter
         s.feed(i * 0.08, 0, 5 * (-1) ** i)
     assert not s.shaking(0.64)
+    def path(x, y, cycles, hz):  # motion at 125 Hz, shaking at any point?
+        s, seen = Shake(), False
+        for i in range(1, int(125 * cycles / hz)):
+            a, b = 2 * math.pi * hz * i / 125, 2 * math.pi * hz * (i - 1) / 125
+            s.feed(i / 125, 0, round(x(a) - x(b)))
+            s.feed(i / 125, 1, round(y(a) - y(b)))
+            seen |= s.shaking(i / 125)
+        return seen
+    wave, side, none = lambda a: 400 * math.sin(a), lambda a: 400 * math.cos(a), lambda a: 0
+    for x, y in ((side, wave), (wave, wave), (wave, none), (none, wave)):  # circle, diagonal, straight
+        for hz in (2, 3, 5):
+            assert not path(x, y, 1, hz) and path(x, y, 3, hz), hz
     print("ok")
 
 def mouse_devices():
@@ -54,7 +76,7 @@ def mouse_devices():
 
 overlay, sent = None, 0
 
-def set_big(px):
+def set_big(px, instant=False):
     """px = target cursor size, or 0 to shrink back and stop the overlay."""
     global overlay, sent
     if px and overlay is None:
@@ -66,7 +88,7 @@ def set_big(px):
         except BrokenPipeError:
             pass
     elif not px and overlay:
-        overlay.terminate(); overlay.wait(); overlay = None
+        overlay.kill() if instant else overlay.terminate(); overlay.wait(); overlay = None
 
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -91,12 +113,15 @@ def main():
                         if (fd, code) in last_abs:
                             shake.feed(now, code, val - last_abs[fd, code])
                         last_abs[fd, code] = val
+                    elif big and is_reset(typ, code, val):
+                        set_big(0, instant=True); big, peak = False, 0
+                        shake.hits.clear()
                     elif typ == 1 and code == 330 and val == 0:  # finger lifted
                         last_abs.pop((fd, 0), None); last_abs.pop((fd, 1), None)
             now = time.monotonic()
             if shake.shaking(now):
                 last_shake = now
-                live = SMALL + (BIG - SMALL) * min(1, (len(shake.hits) - REVERSALS) / ramp)
+                live = SMALL + (BIG - SMALL) * min(1, (shake.flips(now) - REVERSALS) / ramp)
                 peak = max(live, peak) if big else live  # only grows during a shake; shrinks once when it ends
                 big = True
                 set_big(round(peak))

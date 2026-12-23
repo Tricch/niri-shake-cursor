@@ -36,7 +36,7 @@ It asks before it does anything that needs your password or changes your setting
 
 ## Using it
 
-Shake the mouse left and right. The harder you shake, the bigger the pointer gets. Stop, and it shrinks back after a moment.
+Shake the mouse left and right. The harder you shake, the bigger the pointer gets. Stop, and it shrinks back after a moment. Right-click to reset it at once.
 
 Want it bigger, smaller, or less touchy? See [Configuration](#configuration) below.
 
@@ -71,7 +71,7 @@ Wayland gives clients no global pointer position, and a compositor has no "shake
 
 | Part | File | Job |
 |------|------|-----|
-| Detector | `bin/niri-shake-cursor` (Python) | Reads raw motion from `/dev/input/event*` (mice via `REL_X/Y`, touchpads via `ABS_X/Y`). Counts direction reversals on each axis; a reversal only counts if the stroke before it travelled at least `MIN_TRAVEL` device counts. Enough reversals inside `WINDOW` seconds = a shake. |
+| Detector | `bin/niri-shake-cursor` (Python) | Reads raw motion from `/dev/input/event*` (mice via `REL_X/Y`, touchpads via `ABS_X/Y`). Counts direction reversals on each axis; a reversal only counts if the stroke before it travelled at least `MIN_TRAVEL` device counts. Enough reversals on one axis inside `WINDOW` seconds = a shake. |
 | Overlay | `src/bigcursor.c` (C) | A fully transparent, fullscreen `wlr-layer-shell` surface at the overlay layer. Its only purpose: when the pointer enters it, the client sets a custom cursor image of any size. Sizes arrive on stdin (one px value per line); the cursor chases the latest one with smoothing, and shrinks with an ease-in when the process gets SIGTERM. |
 
 While shaking, the detector starts the overlay and writes a target size. The target is `SMALL` at the first shake and rises to `BIG` as the reversal count climbs. **The size only ever grows during one shake**; it never pulses down mid-shake. After `HOLD` seconds without a shake the overlay is terminated and the cursor shrinks back and disappears. No compositor config reload is involved.
@@ -140,7 +140,7 @@ Edit the constants at the top of `bin/niri-shake-cursor` (re-run `make install` 
 | `SMALL` | `64` | Size in px at the first shake |
 | `BIG` | `256` | Size in px at full frenzy |
 | `REVERSALS` | `4` | Direction flips inside `WINDOW` needed to count as a shake |
-| `WINDOW` | `0.6` | Seconds the flips are counted over |
+| `WINDOW` | `1.0` | Seconds the flips are counted over |
 | `MIN_TRAVEL` | `200` | Minimum stroke length (device counts) for a flip to count. Raise it if hand jitter triggers it |
 | `HOLD` | `0.4` | Seconds after the last shake before shrinking back |
 | `RAMP` | `8` | Extra flips beyond `REVERSALS` that reach `BIG` |
